@@ -1,70 +1,77 @@
-# Getting Started with Create React App
+Comandos para adicionar índices no banco de dados:
 
-This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app).
+USE vyoo_dev;
 
-## Available Scripts
+-- Índices para a tabela orders
+CREATE INDEX idx_orders_dates ON orders(created_at, status, operation_id);
+CREATE INDEX idx_orders_operation_status ON orders(operation_id, status, created_at);
+CREATE INDEX idx_orders_cash_desk ON orders(cash_desk_id, operation_id);
 
-In the project directory, you can run:
+-- Índices para cash_desks
+CREATE INDEX idx_cash_desks_user ON cash_desks(user_id, operation_id, opened_at);
+CREATE INDEX idx_cash_desks_operation ON cash_desks(operation_id, opened_at);
 
-### `npm start`
+-- Índices para order_items
+CREATE INDEX idx_order_items_lookup ON order_items(operation_id, order_id, product_id);
 
-Runs the app in the development mode.\
-Open [http://localhost:3000](http://localhost:3000) to view it in your browser.
+-- Índices para pax_operations
+CREATE INDEX idx_pax_dates ON pax_operations(created_at, operation_id);
 
-The page will reload when you make changes.\
-You may also see any lint errors in the console.
+-- Índices para user_permissions
+CREATE INDEX idx_user_permissions_lookup ON user_permissions(user_id, permission_id);
 
-### `npm test`
+-- Índices para user_operation_access
+CREATE INDEX idx_user_operation_access ON user_operation_access(user_id, operation_id);
 
-Launches the test runner in the interactive watch mode.\
-See the section about [running tests](https://facebook.github.io/create-react-app/docs/running-tests) for more information.
+-- Verificar índices criados
+SHOW INDEX FROM orders;
+SHOW INDEX FROM cash_desks;
 
-### `npm run build`
+Adicionar cache no banco com redis:
 
-Builds the app for production to the `build` folder.\
-It correctly bundles React in production mode and optimizes the build for the best performance.
+const redis = require('redis');
 
-The build is minified and the filenames include the hashes.\
-Your app is ready to be deployed!
+// Configurar Redis
+const redisClient = redis.createClient({
+  host: 'localhost',
+  port: 6379
+});
 
-See the section about [deployment](https://facebook.github.io/create-react-app/docs/deployment) for more information.
+redisClient.on('error', (err) => console.log('Redis Error:', err));
+redisClient.on('connect', () => console.log('✅ Redis conectado'));
 
-### `npm run eject`
+// Conectar
+(async () => {
+  await redisClient.connect();
+})();
 
-**Note: this is a one-way operation. Once you `eject`, you can't go back!**
+// Middleware de cache
+const cacheMiddleware = (duration) => async (req, res, next) => {
+  const key = `cache:${req.originalUrl}`;
+  
+  try {
+    const cachedData = await redisClient.get(key);
+    
+    if (cachedData) {
+      console.log('✅ Cache hit:', key);
+      return res.json(JSON.parse(cachedData));
+    }
+    
+    // Sobrescrever res.json para cachear
+    const originalJson = res.json.bind(res);
+    res.json = (data) => {
+      redisClient.setEx(key, duration, JSON.stringify(data));
+      return originalJson(data);
+    };
+    
+    next();
+  } catch (error) {
+    console.error('Erro no cache:', error);
+    next();
+  }
+};
 
-If you aren't satisfied with the build tool and configuration choices, you can `eject` at any time. This command will remove the single build dependency from your project.
-
-Instead, it will copy all the configuration files and the transitive dependencies (webpack, Babel, ESLint, etc) right into your project so you have full control over them. All of the commands except `eject` will still work, but they will point to the copied scripts so you can tweak them. At this point you're on your own.
-
-You don't have to ever use `eject`. The curated feature set is suitable for small and middle deployments, and you shouldn't feel obligated to use this feature. However we understand that this tool wouldn't be useful if you couldn't customize it when you are ready for it.
-
-## Learn More
-
-You can learn more in the [Create React App documentation](https://facebook.github.io/create-react-app/docs/getting-started).
-
-To learn React, check out the [React documentation](https://reactjs.org/).
-
-### Code Splitting
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/code-splitting](https://facebook.github.io/create-react-app/docs/code-splitting)
-
-### Analyzing the Bundle Size
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size](https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size)
-
-### Making a Progressive Web App
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app](https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app)
-
-### Advanced Configuration
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/advanced-configuration](https://facebook.github.io/create-react-app/docs/advanced-configuration)
-
-### Deployment
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/deployment](https://facebook.github.io/create-react-app/docs/deployment)
-
-### `npm run build` fails to minify
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify](https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify)
+// Usar cache nos endpoints (adicione antes do handler):
+app.get('/api/dashboard', authenticate, cacheMiddleware(60), async (req, res) => {
+  // ... código existente
+});
